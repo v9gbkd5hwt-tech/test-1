@@ -196,7 +196,7 @@ async def stats(m):
     if not admin(m.from_user.id): return await m.answer("Staff only.")
     c=db(); vals=[c.execute(q).fetchone()[0] for q in
         ("SELECT COUNT(*) FROM users","SELECT COUNT(*) FROM tickets","SELECT COUNT(*) FROM tickets WHERE status='open'",
-         "SELECT COUNT(*) FROM cases","SELECT COUNT(*) FROM cases WHERE status='open')]
+         "SELECT COUNT(*) FROM cases","SELECT COUNT(*) FROM cases WHERE status='open'")]
     c.close()
     await m.answer(f"<b>╳ X17 STATISTICS</b>\n\nMembers: {vals[0]}\nTickets: {vals[1]}\nOpen tickets: {vals[2]}\nCases: {vals[3]}\nOpen cases: {vals[4]}",parse_mode="HTML")
 
