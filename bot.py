@@ -171,7 +171,7 @@ def menu():
 
 @dp.message(CommandStart())
 async def start(m):
-    register(m); await m.answer("""<b>╳ X17 HIDEOUT</b>
+    register(m); await m.answer("""<b>X17 HIDEOUT</b>
 
 Welcome to the Hideout.
 
