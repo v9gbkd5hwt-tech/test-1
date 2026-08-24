@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import logging
 import os
 import sqlite3
@@ -7,18 +9,20 @@ from html import escape
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, ChatPermissions
+from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from dotenv import load_dotenv
 
 
 # ============================================================
-# CONFIGURATION
+# X17 HIDEOUT BOT
+# Community Safety / Moderation / Case Management
 # ============================================================
 
 load_dotenv()
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
+DB_PATH = os.getenv("DB_PATH", "x17.db").strip()
 
 ADMIN_IDS = {
     int(x.strip())
@@ -27,80 +31,454 @@ ADMIN_IDS = {
 }
 
 LOG_CHAT_ID = int(os.getenv("LOG_CHAT_ID", "0") or 0)
-DB_PATH = os.getenv("DB_PATH", "x17.db")
-
-dp = Dispatcher()
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 )
 
 logger = logging.getLogger("x17")
 
+dp = Dispatcher()
+
 
 # ============================================================
-# CONTENT
+# TEXT / MOTIVE
 # ============================================================
 
-MOTIVE = """<b>╳ X17 HIDEOUT — MOTIVE</b>
+MOTIVE = """
+<b>╳ X17 HIDEOUT — DIRECTIVE №002</b>
+<b>OPERATIONAL MANDATE & COMMUNITY SAFETY STANDARD</b>
 
-X17 is a private community built around loyalty, discipline, awareness, and responsible community safety.
+═══════════════════════════════════════
 
-<b>THE STANDARD</b>
-• Evidence before conclusions.
-• Verification before action.
-• Safety before ego.
-• No harassment or retaliation.
-• No doxxing or sharing private information.
-• No hacking, DDoS, swatting, or disruption.
-• Serious threats should go through appropriate platform, moderation, security, or emergency channels.
+<b>I. PREAMBLE</b>
 
-<b>CORE IDEA</b>
-Protect the community without becoming the problem we are trying to prevent."""
+X17 is a private community built around loyalty, discipline,
+awareness, accountability, and responsible digital safety.
 
-RULES = """<b>╳ X17 HIDEOUT — RULES</b>
+Our purpose is not to create conflict, search for enemies, or
+turn online disagreements into larger problems.
 
-1. Respect members and staff.
-2. No harassment, threats, or targeted abuse.
-3. No doxxing or sharing private information.
-4. No raids, spam attacks, DDoS, swatting, hacking, or account theft.
-5. Do not impersonate staff or authorities.
-6. Reports must be honest and made in good faith.
-7. Do not fabricate or manipulate evidence.
-8. Do not publicly accuse people based only on rumors.
-9. Keep disputes from becoming community-wide conflicts.
-10. Follow Telegram's rules and applicable laws.
+X17 operates on a simple principle:
 
-<b>STAFF STANDARD</b>
-Staff decisions must be based on evidence and community safety, not personal grudges."""
+<b>Protect the community without becoming the threat.</b>
 
-TOS = """<b>╳ X17 HIDEOUT — TERMS</b>
+We are not a hacking group, harassment organization, retaliation
+network, or unauthorized intelligence operation.
 
-By participating in X17, you agree to follow the community rules and respect member privacy and safety.
+Our work is centered around:
 
-X17 is not a place for retaliation, vigilantism, harassment, exposure of private information, unauthorized access, service disruption, or coordinated abuse.
+⊢ Documentation
+⊢ Verification
+⊢ Moderation
+⊢ Threat awareness
+⊢ Evidence preservation
+⊢ Community protection
+⊢ Responsible reporting
+⊢ Conflict de-escalation
 
-Reports may be reviewed by authorized staff. Submit only information reasonably necessary to explain an incident.
+═══════════════════════════════════════
 
-Staff may restrict, suspend, or remove access when necessary to protect the community. Appeals are available through /appeal."""
+<b>II. THREAT LANDSCAPE</b>
 
-QNA = """<b>╳ X17 — Q&A</b>
+Online communities can encounter serious forms of abuse,
+including:
+
+⊢ Doxxing and exposure of private information
+⊢ Account compromise attempts
+⊢ Phishing and impersonation
+⊢ Coordinated harassment
+⊢ Threats and intimidation
+⊢ Swatting threats
+⊢ DDoS threats or disruption
+⊢ Raids and spam campaigns
+⊢ Malicious impersonation
+⊢ Fraud and scams
+⊢ Targeted abuse
+⊢ Attempts to manipulate or fabricate evidence
+
+These situations should be handled carefully.
+
+X17 does not encourage members to investigate people through
+unauthorized means, expose personal information, compromise
+accounts, disrupt services, or retaliate.
+
+<b>Evidence comes before conclusions.</b>
+
+═══════════════════════════════════════
+
+<b>III. THE X17 DEFENSIVE DOCTRINE</b>
+
+X17 follows a defensive and proportional approach.
+
+When a legitimate concern is reported, members are expected to:
+
+⊢ Remain calm.
+⊢ Preserve relevant evidence.
+⊢ Verify information where reasonably possible.
+⊢ Avoid spreading unverified accusations.
+⊢ Avoid contacting or threatening alleged offenders.
+⊢ Avoid exposing personal information.
+⊢ Report serious violations through the appropriate platform.
+⊢ Escalate immediate real-world danger to appropriate authorities.
+
+The objective is not revenge.
+
+<b>The objective is safety, documentation, and resolution.</b>
+
+═══════════════════════════════════════
+
+<b>IV. THE WHITE KNIGHT PRINCIPLE</b>
+
+X17 recognizes the idea of protecting people who are being
+targeted without expecting recognition or personal benefit.
+
+However, protection does not mean retaliation.
+
+A member acting in the name of X17 must never:
+
+⊢ Harass another person.
+⊢ Dox another person.
+⊢ Threaten another person.
+⊢ Break into accounts.
+⊢ Attack networks or services.
+⊢ Coordinate harassment.
+⊢ Conduct unauthorized surveillance.
+⊢ Publish private information.
+⊢ Fabricate evidence.
+
+<b>We protect people by refusing to become part of the abuse.</b>
+
+═══════════════════════════════════════
+
+<b>V. THE STANDARD OF EVIDENCE</b>
+
+Not every accusation is a confirmed incident.
+
+X17 separates:
+
+<b>CLAIM</b>
+Information reported by a member.
+
+<b>LEAD</b>
+Information that may require additional verification.
+
+<b>DOCUMENTED INCIDENT</b>
+An incident supported by credible information.
+
+<b>CONFIRMED VIOLATION</b>
+An incident supported by sufficient evidence and appropriate
+review.
+
+Members must never treat rumors as confirmed facts.
+
+Screenshots, message links, timestamps, usernames, platform
+information, and other relevant context should be preserved
+without unnecessary personal information.
+
+═══════════════════════════════════════
+
+<b>VI. ZERO-RETALIATION STANDARD</b>
+
+X17 does not operate on revenge.
+
+If someone attacks, threatens, harasses, or attempts to expose
+members of the community, the appropriate response is to:
+
+⊢ Preserve evidence.
+⊢ Secure affected accounts.
+⊢ Report the incident.
+⊢ Notify responsible moderators.
+⊢ Escalate serious threats appropriately.
+⊢ Protect affected members.
+
+<b>Do not respond to abuse with more abuse.</b>
+
+═══════════════════════════════════════
+
+<b>VII. OPERATIONAL DISCIPLINE</b>
+
+Every X17 member represents the community.
+
+Therefore:
+
+⊢ Do not act impulsively.
+⊢ Do not exaggerate incidents.
+⊢ Do not fabricate information.
+⊢ Do not leak internal reports.
+⊢ Do not publicly accuse individuals without verification.
+⊢ Do not use X17 as justification for personal disputes.
+⊢ Do not impersonate authorities or organizations.
+⊢ Do not claim to possess capabilities you do not have.
+⊢ Do not attempt unauthorized access to systems or accounts.
+
+Discipline is more valuable than intimidation.
+
+═══════════════════════════════════════
+
+<b>VIII. WHEN ACTION IS REQUIRED</b>
+
+X17 may take internal community action when:
+
+⊢ Credible evidence of a rule violation exists.
+⊢ A member is being targeted or harassed.
+⊢ Private information is being improperly distributed.
+⊢ A credible threat is reported.
+⊢ Community systems are being abused.
+⊢ Coordinated disruption is occurring.
+⊢ A member's safety may be at risk.
+
+Internal action can include:
+
+⊢ Moderation
+⊢ Warnings
+⊢ Restrictions
+⊢ Removal from the community
+⊢ Evidence preservation
+⊢ Platform reporting
+⊢ Case escalation
+
+Any real-world emergency should be handled by appropriate
+emergency services or authorities.
+
+═══════════════════════════════════════
+
+<b>IX. THE X17 CODE</b>
+
+<b>LOYALTY</b>
+Stand with your community.
+
+<b>DISCIPLINE</b>
+Do not let emotion control your decisions.
+
+<b>AWARENESS</b>
+Understand what is happening before acting.
+
+<b>VERIFICATION</b>
+Separate facts from assumptions.
+
+<b>PRIVACY</b>
+Protect information that does not belong in public.
+
+<b>ACCOUNTABILITY</b>
+Every action has consequences.
+
+<b>PROPORTIONALITY</b>
+Respond to the actual problem, not personal anger.
+
+<b>RESPONSIBILITY</b>
+Never use X17 as an excuse for harmful behavior.
+
+═══════════════════════════════════════
+
+<b>X. FINAL DIRECTIVE</b>
+
+X17 exists to create a safer and more disciplined digital
+community.
+
+We do not seek conflict.
+
+We do not manufacture enemies.
+
+We do not retaliate for entertainment.
+
+We do not expose innocent people.
+
+We do not attack systems.
+
+We do not confuse intimidation with strength.
+
+Our strength comes from preparation, evidence, discipline,
+organization, and responsible action.
+
+<b>Observe.</b>
+<b>Document.</b>
+<b>Verify.</b>
+<b>Protect.</b>
+<b>Report.</b>
+
+That is the X17 standard.
+
+═══════════════════════════════════════
+
+<b>╳ X17 HIDEOUT</b>
+<b>PRIVATE • DISCIPLINED • ACCOUNTABLE</b>
+
+═══════════════════════════════════════
+"""
+
+
+RULES = """
+<b>╳ X17 HIDEOUT — RULES</b>
+
+<b>1. RESPECT</b>
+Treat members and staff with basic respect.
+
+<b>2. NO HARASSMENT</b>
+Threats, targeted abuse, intimidation, or harassment are prohibited.
+
+<b>3. NO DOXXING</b>
+Never share private addresses, phone numbers, financial information,
+identity documents, passwords, or other sensitive information.
+
+<b>4. NO HACKING</b>
+Do not attempt unauthorized access to accounts, devices, systems,
+or services.
+
+<b>5. NO DISRUPTION</b>
+No DDoS attacks, raids, spam attacks, or deliberate service disruption.
+
+<b>6. NO SWATTING</b>
+Never make false emergency reports against another person.
+
+<b>7. NO IMPERSONATION</b>
+Do not impersonate staff, authorities, organizations, or other users.
+
+<b>8. REPORT HONESTLY</b>
+Reports must be made in good faith.
+
+<b>9. NO FABRICATED EVIDENCE</b>
+Do not edit, manipulate, manufacture, or falsify evidence.
+
+<b>10. PROTECT PRIVACY</b>
+Only submit information necessary to explain an incident.
+
+<b>11. NO RETALIATION</b>
+Do not turn a dispute into a campaign against another person.
+
+<b>12. FOLLOW PLATFORM RULES</b>
+Members must follow Telegram's rules and applicable laws.
+
+<b>13. STAFF AUTHORITY</b>
+Staff may restrict access when necessary to protect the community.
+
+<b>14. ACCOUNTABILITY</b>
+Staff are also expected to follow the same standards.
+
+<b>15. COMMON SENSE</b>
+If an action could unnecessarily put someone at risk, don't do it.
+"""
+
+
+TOS = """
+<b>╳ X17 HIDEOUT — TERMS OF SERVICE</b>
+
+By participating in X17, you agree to follow the community rules
+and respect the privacy and safety of other members.
+
+X17 is not intended to facilitate:
+
+⊢ Harassment
+⊢ Doxxing
+⊢ Unauthorized access
+⊢ Network attacks
+⊢ Swatting
+⊢ Threats
+⊢ Fraud
+⊢ Coordinated abuse
+⊢ Exposure of private information
+
+Reports may be reviewed by authorized staff.
+
+Only submit information reasonably necessary to explain the issue.
+
+Staff may warn, restrict, suspend, or remove members when necessary
+to protect the community.
+
+False reports, fabricated evidence, and malicious accusations may
+result in moderation action.
+
+Appeals can be submitted through /appeal.
+
+X17 may retain limited moderation records for legitimate community
+safety and administrative purposes.
+"""
+
+
+QNA = """
+<b>╳ X17 — Q&A</b>
 
 <b>What is X17?</b>
-A private community focused on loyalty, discipline, and responsible community safety.
+A private community focused on organization, discipline,
+digital awareness, and responsible community safety.
 
-<b>Does X17 retaliate?</b>
-No. Personal retaliation is not part of the project's purpose.
+<b>Is X17 a hacking group?</b>
+No.
 
-<b>What should I do about a serious incident?</b>
-Use /report and provide factual context. Do not include unnecessary private information.
+<b>Does X17 retaliate against people?</b>
+No. Personal retaliation is prohibited.
+
+<b>What should I do if I am being targeted?</b>
+Preserve evidence, secure your accounts, report the incident,
+and use /report to notify X17 staff.
+
+<b>What should I include in a report?</b>
+Explain what happened, when it happened, where it occurred,
+and provide relevant evidence or links.
+
+<b>Should I investigate the person myself?</b>
+No. Do not attempt unauthorized access or expose private information.
 
 <b>What if I disagree with staff?</b>
 Use /appeal.
 
 <b>What if someone is in immediate physical danger?</b>
-Contact local emergency services or another appropriate real-world authority. This bot is not an emergency service."""
+Contact appropriate emergency services or authorities.
+This bot is not an emergency service.
+"""
+
+
+PRIVACY = """
+<b>╳ X17 — PRIVACY NOTICE</b>
+
+X17 attempts to collect only information necessary for community
+administration and moderation.
+
+The bot may store:
+
+⊢ Telegram user ID
+⊢ Username
+⊢ First name
+⊢ Moderation records
+⊢ Ticket information
+⊢ Case information
+⊢ Staff action records
+
+Do not submit:
+
+⊢ Passwords
+⊢ Financial information
+⊢ Home addresses
+⊢ Government ID numbers
+⊢ Private credentials
+⊢ Unnecessary sensitive information
+
+Staff should only access information necessary for legitimate
+community administration.
+"""
+
+
+ABOUT = """
+<b>╳ X17 HIDEOUT</b>
+
+<b>Purpose:</b>
+Community safety and administration.
+
+<b>Core Principles:</b>
+
+⊢ Loyalty
+⊢ Discipline
+⊢ Awareness
+⊢ Verification
+⊢ Accountability
+⊢ Privacy
+⊢ Proportionality
+
+<b>Operational Philosophy:</b>
+
+Observe → Document → Verify → Protect → Report
+"""
 
 
 # ============================================================
@@ -120,8 +498,7 @@ def now():
 def init_db():
     connection = db()
 
-    connection.executescript(
-        """
+    connection.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
             username TEXT,
@@ -133,11 +510,12 @@ def init_db():
 
         CREATE TABLE IF NOT EXISTS tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT,
-            user_id INTEGER,
+            type TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
             username TEXT,
             text TEXT,
             status TEXT DEFAULT 'open',
+            assigned_to INTEGER,
             created_at TEXT,
             closed_at TEXT
         );
@@ -183,15 +561,14 @@ def init_db():
             details TEXT,
             created_at TEXT
         );
-        """
-    )
+    """)
 
     connection.commit()
     connection.close()
 
 
 # ============================================================
-# USER / ADMIN HELPERS
+# HELPERS
 # ============================================================
 
 def is_admin(user_id: int) -> bool:
@@ -201,57 +578,49 @@ def is_admin(user_id: int) -> bool:
 def register(message: Message):
     user = message.from_user
 
-    if not user:
-        return
-
     connection = db()
 
-    connection.execute(
-        """
+    connection.execute("""
         INSERT INTO users (
             user_id,
             username,
             first_name,
-            joined_at,
-            warnings,
-            muted
+            joined_at
         )
-        VALUES (?, ?, ?, ?, 0, 0)
+        VALUES (?, ?, ?, ?)
 
         ON CONFLICT(user_id)
         DO UPDATE SET
             username = excluded.username,
             first_name = excluded.first_name
-        """,
-        (
-            user.id,
-            user.username or "",
-            user.first_name or "",
-            now(),
-        ),
-    )
+    """, (
+        user.id,
+        user.username or "",
+        user.first_name or "",
+        now()
+    ))
 
     connection.commit()
     connection.close()
 
 
-async def notify_admins(bot: Bot, text: str):
-    for user_id in ADMIN_IDS:
+async def admins(bot: Bot, text: str):
+    for admin_id in ADMIN_IDS:
         try:
             await bot.send_message(
-                user_id,
+                admin_id,
                 text,
-                parse_mode="HTML",
+                parse_mode="HTML"
             )
-        except Exception as exc:
+        except Exception as error:
             logger.warning(
                 "Could not notify admin %s: %s",
-                user_id,
-                exc,
+                admin_id,
+                error
             )
 
 
-async def send_log(bot: Bot, text: str):
+async def log_to_chat(bot: Bot, text: str):
     if not LOG_CHAT_ID:
         return
 
@@ -259,24 +628,19 @@ async def send_log(bot: Bot, text: str):
         await bot.send_message(
             LOG_CHAT_ID,
             text,
-            parse_mode="HTML",
+            parse_mode="HTML"
         )
-    except Exception as exc:
+    except Exception as error:
         logger.warning(
-            "Could not send log message: %s",
-            exc,
+            "Log chat failed: %s",
+            error
         )
 
 
-# ============================================================
-# TICKETS / CASES
-# ============================================================
-
-def create_ticket(kind: str, message: Message, text: str):
+def ticket(ticket_type: str, message: Message, text: str) -> int:
     connection = db()
 
-    cursor = connection.execute(
-        """
+    cursor = connection.execute("""
         INSERT INTO tickets (
             type,
             user_id,
@@ -285,15 +649,13 @@ def create_ticket(kind: str, message: Message, text: str):
             created_at
         )
         VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            kind,
-            message.from_user.id,
-            message.from_user.username or "",
-            text,
-            now(),
-        ),
-    )
+    """, (
+        ticket_type,
+        message.from_user.id,
+        message.from_user.username or "",
+        text,
+        now()
+    ))
 
     ticket_id = cursor.lastrowid
 
@@ -303,21 +665,17 @@ def create_ticket(kind: str, message: Message, text: str):
     return ticket_id
 
 
-def create_case(message: Message, summary: str):
+def create_case(message: Message, summary: str, category="community_safety"):
     connection = db()
 
-    next_id = (
-        connection
-        .execute(
-            "SELECT COALESCE(MAX(id), 0) + 1 FROM cases"
-        )
-        .fetchone()[0]
+    cursor = connection.execute(
+        "SELECT COALESCE(MAX(id), 0) + 1 FROM cases"
     )
 
-    case_id = f"CASE-{next_id:04d}"
+    number = cursor.fetchone()[0]
+    case_id = f"CASE-{number:04d}"
 
-    connection.execute(
-        """
+    connection.execute("""
         INSERT INTO cases (
             case_id,
             user_id,
@@ -326,15 +684,13 @@ def create_case(message: Message, summary: str):
             created_at
         )
         VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            case_id,
-            message.from_user.id,
-            "community_safety",
-            summary,
-            now(),
-        ),
-    )
+    """, (
+        case_id,
+        message.from_user.id,
+        category,
+        summary,
+        now()
+    ))
 
     connection.commit()
     connection.close()
@@ -342,48 +698,40 @@ def create_case(message: Message, summary: str):
     return case_id
 
 
-# ============================================================
-# CHANNEL MANAGEMENT
-# ============================================================
-
-def log_channel_action(
-    actor_id: int,
-    channel_id: int,
-    action: str,
-    details: str = "",
-):
+def record_action(actor_id, target_id, action, reason=""):
     connection = db()
 
-    connection.execute(
-        """
-        INSERT INTO channel_audit (
+    connection.execute("""
+        INSERT INTO actions (
             actor_id,
-            channel_id,
+            target_id,
             action,
-            details,
+            reason,
             created_at
         )
         VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            actor_id,
-            channel_id,
-            action,
-            details,
-            now(),
-        ),
-    )
+    """, (
+        actor_id,
+        target_id,
+        action,
+        reason,
+        now()
+    ))
 
     connection.commit()
     connection.close()
 
 
-def get_channel_info(channel_id: int):
+# ============================================================
+# CHANNEL MANAGEMENT
+# ============================================================
+
+def get_channel_info(channel_id):
     connection = db()
 
     row = connection.execute(
-        "SELECT * FROM channels WHERE channel_id = ?",
-        (channel_id,),
+        "SELECT * FROM channels WHERE channel_id=?",
+        (channel_id,)
     ).fetchone()
 
     connection.close()
@@ -392,18 +740,15 @@ def get_channel_info(channel_id: int):
 
 
 def add_channel(
-    channel_id: int,
-    channel_name: str,
-    channel_username: str,
-    added_by: int,
-    description: str = "",
+    channel_id,
+    channel_name,
+    channel_username,
+    added_by,
+    description=""
 ):
     connection = db()
 
-    timestamp = now()
-
-    connection.execute(
-        """
+    connection.execute("""
         INSERT INTO channels (
             channel_id,
             channel_name,
@@ -417,32 +762,30 @@ def add_channel(
 
         ON CONFLICT(channel_id)
         DO UPDATE SET
-            channel_name = excluded.channel_name,
-            channel_username = excluded.channel_username,
-            description = excluded.description,
-            last_updated = excluded.last_updated
-        """,
-        (
-            channel_id,
-            channel_name,
-            channel_username,
-            description,
-            added_by,
-            timestamp,
-            timestamp,
-        ),
-    )
+            channel_name=excluded.channel_name,
+            channel_username=excluded.channel_username,
+            description=excluded.description,
+            last_updated=excluded.last_updated
+    """, (
+        channel_id,
+        channel_name,
+        channel_username,
+        description,
+        added_by,
+        now(),
+        now()
+    ))
 
     connection.commit()
     connection.close()
 
 
-def remove_channel_db(channel_id: int):
+def remove_channel_db(channel_id):
     connection = db()
 
     connection.execute(
-        "DELETE FROM channels WHERE channel_id = ?",
-        (channel_id,),
+        "DELETE FROM channels WHERE channel_id=?",
+        (channel_id,)
     )
 
     connection.commit()
@@ -461,65 +804,80 @@ def list_channels_db():
     return rows
 
 
-def update_channel_pin(
-    channel_id: int,
-    message_id: int,
-    content: str,
-):
+def update_channel_pin(channel_id, message_id, content):
     connection = db()
 
-    connection.execute(
-        """
+    connection.execute("""
         UPDATE channels
         SET
-            pinned_message_id = ?,
-            pinned_content = ?,
-            last_updated = ?
-        WHERE channel_id = ?
-        """,
-        (
-            message_id,
-            content,
-            now(),
-            channel_id,
-        ),
-    )
+            pinned_message_id=?,
+            pinned_content=?,
+            last_updated=?
+        WHERE channel_id=?
+    """, (
+        message_id,
+        content,
+        now(),
+        channel_id
+    ))
 
     connection.commit()
     connection.close()
 
 
-async def pin_to_channel(
-    bot: Bot,
-    channel_id: int,
-    text: str,
+def log_channel_action(
+    actor_id,
+    channel_id,
+    action,
+    details=""
 ):
+    connection = db()
+
+    connection.execute("""
+        INSERT INTO channel_audit (
+            actor_id,
+            channel_id,
+            action,
+            details,
+            created_at
+        )
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        actor_id,
+        channel_id,
+        action,
+        details,
+        now()
+    ))
+
+    connection.commit()
+    connection.close()
+
+
+async def pin_to_channel(bot, channel_id, text):
     message = await bot.send_message(
         channel_id,
         text,
-        parse_mode="HTML",
+        parse_mode="HTML"
     )
 
     await bot.pin_chat_message(
         channel_id,
         message.message_id,
-        disable_notification=True,
+        disable_notification=True
     )
 
     return message.message_id
 
 
-async def unpin_channel(
-    bot: Bot,
-    channel_id: int,
-):
+async def unpin_channel(bot, channel_id):
     info = get_channel_info(channel_id)
 
     if info and info["pinned_message_id"]:
         try:
             await bot.unpin_chat_message(
                 channel_id,
-                info["pinned_message_id"],
+                info["pinned_message_id"]
             )
             return
         except Exception:
@@ -536,12 +894,12 @@ def channel_standard_content():
         ("MOTIVE", MOTIVE),
         ("RULES", RULES),
         ("TOS", TOS),
-        ("QNA", QNA),
+        ("QNA", QNA)
     ]
 
 
 # ============================================================
-# KEYBOARDS
+# INLINE MENU
 # ============================================================
 
 def menu():
@@ -556,12 +914,15 @@ def menu():
         ("🚨 Report", "report"),
         ("⚖️ Appeal", "appeal"),
         ("🏆 Praise", "praise"),
+        ("🔐 Privacy", "privacy"),
+        ("ℹ️ About", "about"),
+        ("🆘 Help", "help")
     ]
 
-    for text, callback_data in buttons:
+    for text, callback in buttons:
         builder.button(
             text=text,
-            callback_data=callback_data,
+            callback_data=callback
         )
 
     builder.adjust(2)
@@ -570,7 +931,7 @@ def menu():
 
 
 # ============================================================
-# USER COMMANDS
+# START / HELP
 # ============================================================
 
 @dp.message(CommandStart())
@@ -578,15 +939,21 @@ async def start(message: Message):
     register(message)
 
     await message.answer(
-        """<b>X17 HIDEOUT</b>
+        """
+<b>╳ X17 HIDEOUT</b>
 
 Welcome to the Hideout.
 
-Use /help for commands.
+A private community focused on discipline,
+awareness, organization, and responsible
+digital safety.
 
-<b>Private • Loyal • Disciplined</b>""",
+Use the buttons below or /help to get started.
+
+<b>Private • Disciplined • Accountable</b>
+        """,
         parse_mode="HTML",
-        reply_markup=menu(),
+        reply_markup=menu()
     )
 
 
@@ -594,104 +961,144 @@ Use /help for commands.
 async def help_command(message: Message):
     register(message)
 
-    await message.answer(
-        """<b>╳ X17 BOT COMMANDS</b>
+    text = """
+<b>╳ X17 BOT COMMAND CENTER</b>
 
-<b>Community</b>
+<b>COMMUNITY</b>
+
+/start
+/help
 /motive
 /rules
 /tos
 /qna
+/about
+/privacy
 /praise
 
-<b>Support</b>
+<b>SUPPORT</b>
+
 /request
 /report
 /appeal
 
-<b>Staff</b>
+<b>ACCOUNT</b>
+
+/id
+/userinfo
+/ping
+
+<b>STAFF</b>
+
 /stats
 /tickets
 /cases
+/lookup
+/actions
 /close
-/closecase
+/reopen
+/assign
+/setstatus
 /warn
 /unwarn
 /mute
 /unmute
-/lookup
 /announce
 /broadcast
 
-<b>Channel Management</b>
+<b>CHANNEL MANAGEMENT</b>
+
 /add_channel
 /remove_channel
+/list_channels
 /channel_status
 /remake_channels
 /sync_channels
-/list_channels
 
-<b>Utilities</b>
-/id
-/ping""",
-        parse_mode="HTML",
+<b>ADMIN UTILITIES</b>
+
+/export
+/purge_db
+    """
+
+    await message.answer(
+        text,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STATIC COMMAND HANDLERS
+# STATIC COMMANDS
 # ============================================================
 
 @dp.message(Command("motive"))
-async def motive_command(message: Message):
+async def motive(message: Message):
     register(message)
-    await message.answer(
-        MOTIVE,
-        parse_mode="HTML",
-    )
+    await message.answer(MOTIVE, parse_mode="HTML")
 
 
 @dp.message(Command("rules"))
-async def rules_command(message: Message):
+async def rules(message: Message):
     register(message)
-    await message.answer(
-        RULES,
-        parse_mode="HTML",
-    )
+    await message.answer(RULES, parse_mode="HTML")
 
 
 @dp.message(Command("tos"))
-async def tos_command(message: Message):
+async def tos(message: Message):
     register(message)
-    await message.answer(
-        TOS,
-        parse_mode="HTML",
-    )
+    await message.answer(TOS, parse_mode="HTML")
 
 
 @dp.message(Command("qna"))
-async def qna_command(message: Message):
+async def qna(message: Message):
     register(message)
+    await message.answer(QNA, parse_mode="HTML")
+
+
+@dp.message(Command("privacy"))
+async def privacy(message: Message):
+    register(message)
+    await message.answer(PRIVACY, parse_mode="HTML")
+
+
+@dp.message(Command("about"))
+async def about(message: Message):
+    register(message)
+    await message.answer(ABOUT, parse_mode="HTML")
+
+
+@dp.message(Command("id"))
+async def get_id(message: Message):
+    register(message)
+
     await message.answer(
-        QNA,
-        parse_mode="HTML",
+        f"Your Telegram ID: "
+        f"<code>{message.from_user.id}</code>",
+        parse_mode="HTML"
+    )
+
+
+@dp.message(Command("ping"))
+async def ping(message: Message):
+    await message.answer(
+        "╳ X17 systems operational."
     )
 
 
 # ============================================================
-# PROMPTS
+# SUBMISSION PROMPTS
 # ============================================================
 
-async def prompt(
-    message: Message,
-    title: str,
-    body: str,
-):
+async def prompt(message: Message, title: str, body: str):
     await message.answer(
-        f"<b>{title}</b>\n\n"
-        f"{body}\n\n"
-        f"Reply to this message with your submission.",
-        parse_mode="HTML",
+        f"""
+<b>{title}</b>
+
+{body}
+
+<b>Reply directly to this message with your submission.</b>
+        """,
+        parse_mode="HTML"
     )
 
 
@@ -702,9 +1109,9 @@ async def request_command(message: Message):
     await prompt(
         message,
         "📥 X17 REQUEST",
-        "Tell us what you need help with. "
-        "Do not send passwords, addresses, financial data, "
-        "or unnecessary personal information.",
+        "Tell staff what you need help with. "
+        "Do not send passwords, financial information, "
+        "addresses, or unnecessary private information."
     )
 
 
@@ -715,9 +1122,9 @@ async def report_command(message: Message):
     await prompt(
         message,
         "🚨 X17 SAFETY REPORT",
-        "Describe what happened, when/where it happened, "
-        "and provide non-sensitive evidence or message links. "
-        "Do not investigate, expose, or retaliate against anyone.",
+        "Describe what happened, when it happened, "
+        "where it happened, and provide relevant "
+        "non-sensitive evidence or links."
     )
 
 
@@ -728,8 +1135,8 @@ async def appeal_command(message: Message):
     await prompt(
         message,
         "⚖️ X17 APPEAL",
-        "Explain the moderation decision and why you believe "
-        "it should be reconsidered.",
+        "Explain the moderation decision and why "
+        "you believe it should be reconsidered."
     )
 
 
@@ -740,7 +1147,8 @@ async def praise_command(message: Message):
     await prompt(
         message,
         "🏆 X17 PRAISE",
-        "Name the member and explain the positive contribution.",
+        "Name the member and explain the positive "
+        "contribution you want staff to recognize."
     )
 
 
@@ -749,134 +1157,190 @@ async def praise_command(message: Message):
 # ============================================================
 
 @dp.message(F.reply_to_message, F.text)
-async def replies(message: Message):
-    if not message.reply_to_message:
-        return
-
-    original_text = message.reply_to_message.text or ""
+async def reply_handler(message: Message):
+    original = message.reply_to_message.text or ""
     text = message.text.strip()
 
     register(message)
 
-    if not text:
-        return
-
-    if "X17 REQUEST" in original_text:
-        ticket_id = create_ticket(
+    if "X17 REQUEST" in original:
+        number = ticket(
             "request",
             message,
-            text,
+            text
         )
-
-        ticket_code = f"REQ-{ticket_id:04d}"
 
         await message.answer(
-            f"Request <b>{ticket_code}</b> received.",
-            parse_mode="HTML",
+            f"Request <b>REQ-{number:04d}</b> received.",
+            parse_mode="HTML"
         )
 
-        admin_text = (
-            f"📥 <b>{ticket_code}</b>\n"
-            f"From <code>{message.from_user.id}</code>\n\n"
-            f"{escape(text)}"
+        await admins(
+            message.bot,
+            f"""
+📥 <b>REQ-{number:04d}</b>
+
+From:
+<code>{message.from_user.id}</code>
+
+{escape(text)}
+            """
         )
 
-        await notify_admins(message.bot, admin_text)
-        await send_log(message.bot, admin_text)
-
-    elif "X17 SAFETY REPORT" in original_text:
-        ticket_id = create_ticket(
+    elif "X17 SAFETY REPORT" in original:
+        number = ticket(
             "report",
             message,
-            text,
+            text
         )
 
         case_id = create_case(
             message,
-            text,
+            text
         )
 
         await message.answer(
-            f"🚨 Report received.\n\n"
-            f"Ticket: <b>REP-{ticket_id:04d}</b>\n"
-            f"Case: <b>{case_id}</b>\n\n"
-            f"Staff will review it.",
-            parse_mode="HTML",
+            f"""
+🚨 <b>Report received.</b>
+
+Ticket: <b>REP-{number:04d}</b>
+Case: <b>{case_id}</b>
+
+Staff will review the information.
+            """,
+            parse_mode="HTML"
         )
 
-        admin_text = (
-            f"🚨 <b>{case_id}</b>\n"
-            f"Ticket: REP-{ticket_id:04d}\n"
-            f"From: <code>{message.from_user.id}</code>\n\n"
-            f"{escape(text)}"
+        await admins(
+            message.bot,
+            f"""
+🚨 <b>{case_id}</b>
+
+Ticket:
+REP-{number:04d}
+
+Reporter:
+<code>{message.from_user.id}</code>
+
+{escape(text)}
+            """
         )
 
-        await notify_admins(message.bot, admin_text)
-        await send_log(message.bot, admin_text)
+        await log_to_chat(
+            message.bot,
+            f"""
+🚨 <b>New X17 Report</b>
 
-    elif "X17 APPEAL" in original_text:
-        ticket_id = create_ticket(
+Case: {case_id}
+Ticket: REP-{number:04d}
+User: <code>{message.from_user.id}</code>
+            """
+        )
+
+    elif "X17 APPEAL" in original:
+        number = ticket(
             "appeal",
             message,
-            text,
+            text
         )
-
-        ticket_code = f"APL-{ticket_id:04d}"
 
         await message.answer(
-            f"Appeal <b>{ticket_code}</b> received.",
-            parse_mode="HTML",
+            f"Appeal <b>APL-{number:04d}</b> received.",
+            parse_mode="HTML"
         )
 
-        admin_text = (
-            f"⚖️ <b>{ticket_code}</b>\n"
-            f"From <code>{message.from_user.id}</code>\n\n"
-            f"{escape(text)}"
+        await admins(
+            message.bot,
+            f"""
+⚖️ <b>APL-{number:04d}</b>
+
+From:
+<code>{message.from_user.id}</code>
+
+{escape(text)}
+            """
         )
 
-        await notify_admins(message.bot, admin_text)
-        await send_log(message.bot, admin_text)
-
-    elif "X17 PRAISE" in original_text:
-        ticket_id = create_ticket(
+    elif "X17 PRAISE" in original:
+        number = ticket(
             "praise",
             message,
-            text,
+            text
         )
 
         await message.answer(
-            f"🏆 Praise <b>PR-{ticket_id:04d}</b> recorded.",
-            parse_mode="HTML",
+            f"🏆 Praise <b>PR-{number:04d}</b> recorded.",
+            parse_mode="HTML"
         )
 
 
 # ============================================================
-# UTILITY COMMANDS
+# USER INFO
 # ============================================================
 
-@dp.message(Command("id"))
-async def id_command(message: Message):
+@dp.message(Command("userinfo"))
+async def userinfo(message: Message):
     register(message)
 
-    await message.answer(
-        f"Your Telegram ID: <code>{message.from_user.id}</code>",
-        parse_mode="HTML",
+    target_id = message.from_user.id
+
+    if is_admin(message.from_user.id):
+        parts = message.text.split()
+
+        if len(parts) >= 2 and parts[1].isdigit():
+            target_id = int(parts[1])
+
+    connection = db()
+
+    user = connection.execute(
+        "SELECT * FROM users WHERE user_id=?",
+        (target_id,)
+    ).fetchone()
+
+    connection.close()
+
+    if not user:
+        await message.answer("User not found.")
+        return
+
+    username = (
+        f"@{escape(user['username'])}"
+        if user["username"]
+        else "None"
     )
 
-
-@dp.message(Command("ping"))
-async def ping_command(message: Message):
     await message.answer(
-        "╳ X17 systems online."
+        f"""
+<b>╳ USER INFORMATION</b>
+
+ID:
+<code>{user['user_id']}</code>
+
+Username:
+{username}
+
+First Name:
+{escape(user['first_name'] or 'None')}
+
+Warnings:
+{user['warnings']}
+
+Muted:
+{'Yes' if user['muted'] else 'No'}
+
+Joined:
+{escape(user['joined_at'] or 'Unknown')}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — STATS
+# STAFF STATS
 # ============================================================
 
 @dp.message(Command("stats"))
-async def stats_command(message: Message):
+async def stats(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -886,77 +1350,98 @@ async def stats_command(message: Message):
         "SELECT COUNT(*) FROM users"
     ).fetchone()[0]
 
-    tickets = connection.execute(
+    tickets_total = connection.execute(
         "SELECT COUNT(*) FROM tickets"
     ).fetchone()[0]
 
-    open_tickets = connection.execute(
-        "SELECT COUNT(*) FROM tickets WHERE status = 'open'"
+    tickets_open = connection.execute(
+        "SELECT COUNT(*) FROM tickets WHERE status='open'"
     ).fetchone()[0]
 
-    cases_count = connection.execute(
+    cases_total = connection.execute(
         "SELECT COUNT(*) FROM cases"
     ).fetchone()[0]
 
-    open_cases = connection.execute(
-        "SELECT COUNT(*) FROM cases WHERE status = 'open'"
+    cases_open = connection.execute(
+        "SELECT COUNT(*) FROM cases WHERE status='open'"
+    ).fetchone()[0]
+
+    warnings = connection.execute(
+        "SELECT COALESCE(SUM(warnings),0) FROM users"
+    ).fetchone()[0]
+
+    muted = connection.execute(
+        "SELECT COUNT(*) FROM users WHERE muted=1"
     ).fetchone()[0]
 
     connection.close()
 
     await message.answer(
-        f"""<b>╳ X17 STATISTICS</b>
+        f"""
+<b>╳ X17 STATISTICS</b>
 
 Members: {members}
-Tickets: {tickets}
-Open tickets: {open_tickets}
-Cases: {cases_count}
-Open cases: {open_cases}""",
-        parse_mode="HTML",
+
+Tickets:
+• Total: {tickets_total}
+• Open: {tickets_open}
+
+Cases:
+• Total: {cases_total}
+• Open: {cases_open}
+
+Warnings: {warnings}
+Muted Users: {muted}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — TICKETS
+# TICKETS
 # ============================================================
 
 @dp.message(Command("tickets"))
-async def tickets_command(message: Message):
+async def tickets(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
     connection = db()
 
-    rows = connection.execute(
-        """
-        SELECT id, type, user_id, status
+    rows = connection.execute("""
+        SELECT id, type, user_id, status, assigned_to
         FROM tickets
         ORDER BY id DESC
-        LIMIT 15
-        """
-    ).fetchall()
+        LIMIT 20
+    """).fetchall()
 
     connection.close()
+
+    if not rows:
+        return await message.answer("No tickets found.")
 
     lines = []
 
     for row in rows:
+        assigned = row["assigned_to"] or "unassigned"
+
         lines.append(
             f"#{row['id']:04d} • "
             f"{escape(row['type'])} • "
             f"{escape(row['status'])} • "
-            f"<code>{row['user_id']}</code>"
+            f"<code>{row['user_id']}</code> • "
+            f"{assigned}"
         )
 
     await message.answer(
         "<b>╳ RECENT TICKETS</b>\n\n"
-        + ("\n".join(lines) if lines else "None"),
-        parse_mode="HTML",
+        + "\n".join(lines),
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — CASES
+# CASES
 # ============================================================
 
 @dp.message(Command("cases"))
@@ -966,44 +1451,48 @@ async def cases_command(message: Message):
 
     connection = db()
 
-    rows = connection.execute(
-        """
-        SELECT case_id, category, status, user_id
+    rows = connection.execute("""
+        SELECT case_id, category, status, user_id, assigned_to
         FROM cases
         ORDER BY id DESC
-        LIMIT 15
-        """
-    ).fetchall()
+        LIMIT 20
+    """).fetchall()
 
     connection.close()
+
+    if not rows:
+        return await message.answer("No cases found.")
 
     lines = []
 
     for row in rows:
+        assigned = row["assigned_to"] or "unassigned"
+
         lines.append(
             f"<b>{escape(row['case_id'])}</b> • "
             f"{escape(row['category'])} • "
-            f"{escape(row['status'])} • "
-            f"<code>{row['user_id']}</code>"
+            f"{escape(row['status'])}\n"
+            f"User: <code>{row['user_id']}</code> • "
+            f"Assigned: {assigned}"
         )
 
     await message.answer(
-        "<b>╳ RECENT CASES</b>\n\n"
-        + ("\n".join(lines) if lines else "None"),
-        parse_mode="HTML",
+        "<b>╳ X17 CASE REGISTER</b>\n\n"
+        + "\n\n".join(lines),
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — CLOSE TICKET
+# CLOSE / REOPEN
 # ============================================================
 
 @dp.message(Command("close"))
-async def close_command(message: Message):
+async def close_ticket(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
-    parts = message.text.split(maxsplit=1)
+    parts = message.text.split()
 
     if len(parts) < 2 or not parts[1].isdigit():
         return await message.answer(
@@ -1014,111 +1503,83 @@ async def close_command(message: Message):
 
     connection = db()
 
-    row = connection.execute(
-        "SELECT status FROM tickets WHERE id = ?",
-        (ticket_id,),
-    ).fetchone()
-
-    if not row:
-        connection.close()
-        return await message.answer(
-            "Ticket not found."
-        )
-
-    if row["status"] == "closed":
-        connection.close()
-        return await message.answer(
-            "That ticket is already closed."
-        )
-
-    connection.execute(
-        """
+    cursor = connection.execute("""
         UPDATE tickets
-        SET
-            status = 'closed',
-            closed_at = ?
-        WHERE id = ?
-        """,
-        (
-            now(),
-            ticket_id,
-        ),
-    )
+        SET status='closed',
+            closed_at=?
+        WHERE id=?
+    """, (
+        now(),
+        ticket_id
+    ))
 
     connection.commit()
     connection.close()
+
+    record_action(
+        message.from_user.id,
+        0,
+        "close_ticket",
+        f"Ticket #{ticket_id}"
+    )
+
+    if cursor.rowcount == 0:
+        return await message.answer("Ticket not found.")
 
     await message.answer(
         f"Ticket #{ticket_id:04d} closed."
     )
 
 
-# ============================================================
-# STAFF — CLOSE CASE
-# ============================================================
-
-@dp.message(Command("closecase"))
-async def close_case_command(message: Message):
+@dp.message(Command("reopen"))
+async def reopen_ticket(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
-    parts = message.text.split(maxsplit=1)
+    parts = message.text.split()
 
-    if len(parts) < 2:
+    if len(parts) < 2 or not parts[1].isdigit():
         return await message.answer(
-            "Usage: /closecase CASE-0001"
+            "Usage: /reopen TICKET_ID"
         )
 
-    case_id = parts[1].strip().upper()
+    ticket_id = int(parts[1])
 
     connection = db()
 
-    row = connection.execute(
-        "SELECT status FROM cases WHERE case_id = ?",
-        (case_id,),
-    ).fetchone()
-
-    if not row:
-        connection.close()
-        return await message.answer(
-            "Case not found."
-        )
-
-    if row["status"] == "closed":
-        connection.close()
-        return await message.answer(
-            "That case is already closed."
-        )
-
-    connection.execute(
-        """
-        UPDATE cases
-        SET
-            status = 'closed',
-            closed_at = ?
-        WHERE case_id = ?
-        """,
-        (
-            now(),
-            case_id,
-        ),
-    )
+    cursor = connection.execute("""
+        UPDATE tickets
+        SET status='open',
+            closed_at=NULL
+        WHERE id=?
+    """, (
+        ticket_id,
+    ))
 
     connection.commit()
     connection.close()
 
+    if cursor.rowcount == 0:
+        return await message.answer("Ticket not found.")
+
+    record_action(
+        message.from_user.id,
+        0,
+        "reopen_ticket",
+        f"Ticket #{ticket_id}"
+    )
+
     await message.answer(
-        f"Case <b>{escape(case_id)}</b> closed.",
-        parse_mode="HTML",
+        f"Ticket #{ticket_id:04d} reopened."
     )
 
 
 # ============================================================
-# STAFF — WARN
+# WARNINGS
 # ============================================================
 
 @dp.message(Command("warn"))
-async def warn_command(message: Message):
+async def warn(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1129,67 +1590,50 @@ async def warn_command(message: Message):
             "Usage: /warn USER_ID [reason]"
         )
 
-    target_id = int(parts[1])
-    reason = parts[2] if len(parts) > 2 else "No reason provided."
+    target = int(parts[1])
+    reason = parts[2] if len(parts) > 2 else "No reason provided"
 
     connection = db()
 
-    user = connection.execute(
-        "SELECT user_id FROM users WHERE user_id = ?",
-        (target_id,),
-    ).fetchone()
-
-    if not user:
-        connection.close()
-        return await message.answer(
-            "User is not registered with the bot."
-        )
-
-    connection.execute(
-        """
+    cursor = connection.execute("""
         UPDATE users
-        SET warnings = warnings + 1
-        WHERE user_id = ?
-        """,
-        (target_id,),
-    )
-
-    connection.execute(
-        """
-        INSERT INTO actions (
-            actor_id,
-            target_id,
-            action,
-            reason,
-            created_at
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            message.from_user.id,
-            target_id,
-            "warn",
-            reason,
-            now(),
-        ),
-    )
+        SET warnings=warnings+1
+        WHERE user_id=?
+    """, (
+        target,
+    ))
 
     connection.commit()
     connection.close()
 
+    if cursor.rowcount == 0:
+        return await message.answer(
+            "User is not registered."
+        )
+
+    record_action(
+        message.from_user.id,
+        target,
+        "warn",
+        reason
+    )
+
     await message.answer(
-        f"Warning recorded for <code>{target_id}</code>.\n"
-        f"Reason: {escape(reason)}",
-        parse_mode="HTML",
+        f"""
+Warning recorded.
+
+User:
+<code>{target}</code>
+
+Reason:
+{escape(reason)}
+        """,
+        parse_mode="HTML"
     )
 
 
-# ============================================================
-# STAFF — UNWARN
-# ============================================================
-
 @dp.message(Command("unwarn"))
-async def unwarn_command(message: Message):
+async def unwarn(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1200,33 +1644,39 @@ async def unwarn_command(message: Message):
             "Usage: /unwarn USER_ID"
         )
 
-    target_id = int(parts[1])
+    target = int(parts[1])
 
     connection = db()
 
-    connection.execute(
-        """
+    connection.execute("""
         UPDATE users
-        SET warnings = MAX(warnings - 1, 0)
-        WHERE user_id = ?
-        """,
-        (target_id,),
-    )
+        SET warnings=MAX(warnings-1, 0)
+        WHERE user_id=?
+    """, (
+        target,
+    ))
 
     connection.commit()
     connection.close()
 
+    record_action(
+        message.from_user.id,
+        target,
+        "unwarn"
+    )
+
     await message.answer(
-        "Warning reduced."
+        f"Warning count reduced for <code>{target}</code>.",
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — MUTE
+# MUTE
 # ============================================================
 
 @dp.message(Command("mute"))
-async def mute_command(message: Message):
+async def mute(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1237,111 +1687,42 @@ async def mute_command(message: Message):
             "Usage: /mute USER_ID [reason]"
         )
 
-    target_id = int(parts[1])
-    reason = (
-        parts[2]
-        if len(parts) > 2
-        else "No reason provided."
-    )
+    target = int(parts[1])
+    reason = parts[2] if len(parts) > 2 else "No reason provided"
 
     connection = db()
 
-    user = connection.execute(
-        "SELECT user_id FROM users WHERE user_id = ?",
-        (target_id,),
-    ).fetchone()
-
-    if not user:
-        connection.close()
-        return await message.answer(
-            "User is not registered with the bot."
-        )
-
-    connection.execute(
-        """
+    cursor = connection.execute("""
         UPDATE users
-        SET muted = 1
-        WHERE user_id = ?
-        """,
-        (target_id,),
-    )
-
-    connection.execute(
-        """
-        INSERT INTO actions (
-            actor_id,
-            target_id,
-            action,
-            reason,
-            created_at
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            message.from_user.id,
-            target_id,
-            "mute",
-            reason,
-            now(),
-        ),
-    )
+        SET muted=1
+        WHERE user_id=?
+    """, (
+        target,
+    ))
 
     connection.commit()
     connection.close()
 
-    # Attempt actual Telegram mute if command is used in a group.
-    telegram_muted = False
-
-    try:
-        await message.bot.restrict_chat_member(
-            chat_id=message.chat.id,
-            user_id=target_id,
-            permissions=ChatPermissions(
-                can_send_messages=False,
-                can_send_audios=False,
-                can_send_documents=False,
-                can_send_photos=False,
-                can_send_videos=False,
-                can_send_video_notes=False,
-                can_send_voice_notes=False,
-                can_send_polls=False,
-                can_send_other_messages=False,
-                can_add_web_page_previews=False,
-                can_change_info=False,
-                can_invite_users=False,
-                can_pin_messages=False,
-            ),
+    if cursor.rowcount == 0:
+        return await message.answer(
+            "User is not registered."
         )
 
-        telegram_muted = True
+    record_action(
+        message.from_user.id,
+        target,
+        "mute",
+        reason
+    )
 
-    except Exception as exc:
-        logger.warning(
-            "Could not Telegram-mute %s: %s",
-            target_id,
-            exc,
-        )
+    await message.answer(
+        f"User <code>{target}</code> marked as muted.",
+        parse_mode="HTML"
+    )
 
-    if telegram_muted:
-        await message.answer(
-            f"User <code>{target_id}</code> has been muted.\n"
-            f"Reason: {escape(reason)}",
-            parse_mode="HTML",
-        )
-    else:
-        await message.answer(
-            f"Muted flag recorded for <code>{target_id}</code>.\n"
-            f"Telegram restriction could not be applied in this chat.",
-            parse_mode="HTML",
-        )
-
-
-# ============================================================
-# STAFF — UNMUTE
-# ============================================================
 
 @dp.message(Command("unmute"))
-async def unmute_command(message: Message):
+async def unmute(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1352,70 +1733,39 @@ async def unmute_command(message: Message):
             "Usage: /unmute USER_ID"
         )
 
-    target_id = int(parts[1])
+    target = int(parts[1])
 
     connection = db()
 
-    connection.execute(
-        """
+    connection.execute("""
         UPDATE users
-        SET muted = 0
-        WHERE user_id = ?
-        """,
-        (target_id,),
-    )
+        SET muted=0
+        WHERE user_id=?
+    """, (
+        target,
+    ))
 
     connection.commit()
     connection.close()
 
-    telegram_unmuted = False
+    record_action(
+        message.from_user.id,
+        target,
+        "unmute"
+    )
 
-    try:
-        await message.bot.restrict_chat_member(
-            chat_id=message.chat.id,
-            user_id=target_id,
-            permissions=ChatPermissions(
-                can_send_messages=True,
-                can_send_audios=True,
-                can_send_documents=True,
-                can_send_photos=True,
-                can_send_videos=True,
-                can_send_video_notes=True,
-                can_send_voice_notes=True,
-                can_send_polls=True,
-                can_send_other_messages=True,
-                can_add_web_page_previews=True,
-                can_invite_users=True,
-            ),
-        )
-
-        telegram_unmuted = True
-
-    except Exception as exc:
-        logger.warning(
-            "Could not Telegram-unmute %s: %s",
-            target_id,
-            exc,
-        )
-
-    if telegram_unmuted:
-        await message.answer(
-            f"User <code>{target_id}</code> has been unmuted.",
-            parse_mode="HTML",
-        )
-    else:
-        await message.answer(
-            "Muted flag cleared. Telegram restriction "
-            "could not be changed in this chat.",
-        )
+    await message.answer(
+        f"Muted flag cleared for <code>{target}</code>.",
+        parse_mode="HTML"
+    )
 
 
 # ============================================================
-# STAFF — LOOKUP
+# LOOKUP
 # ============================================================
 
 @dp.message(Command("lookup"))
-async def lookup_command(message: Message):
+async def lookup(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1426,13 +1776,13 @@ async def lookup_command(message: Message):
             "Usage: /lookup USER_ID"
         )
 
-    target_id = int(parts[1])
+    target = int(parts[1])
 
     connection = db()
 
     user = connection.execute(
-        "SELECT * FROM users WHERE user_id = ?",
-        (target_id,),
+        "SELECT * FROM users WHERE user_id=?",
+        (target,)
     ).fetchone()
 
     connection.close()
@@ -1449,24 +1799,208 @@ async def lookup_command(message: Message):
     )
 
     await message.answer(
-        f"""<b>╳ USER LOOKUP</b>
+        f"""
+<b>╳ USER LOOKUP</b>
 
-ID: <code>{user['user_id']}</code>
-Username: {username}
-Name: {escape(user['first_name'] or 'Unknown')}
-Warnings: {user['warnings']}
-Muted: {'Yes' if user['muted'] else 'No'}
-Joined: {escape(user['joined_at'] or 'Unknown')}""",
-        parse_mode="HTML",
+ID:
+<code>{user['user_id']}</code>
+
+Username:
+{username}
+
+Warnings:
+{user['warnings']}
+
+Muted:
+{'Yes' if user['muted'] else 'No'}
+
+Joined:
+{escape(user['joined_at'] or 'Unknown')}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — ANNOUNCE
+# ACTION HISTORY
+# ============================================================
+
+@dp.message(Command("actions"))
+async def actions(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    parts = message.text.split()
+
+    if len(parts) < 2 or not parts[1].isdigit():
+        return await message.answer(
+            "Usage: /actions USER_ID"
+        )
+
+    target = int(parts[1])
+
+    connection = db()
+
+    rows = connection.execute("""
+        SELECT actor_id, action, reason, created_at
+        FROM actions
+        WHERE target_id=?
+        ORDER BY id DESC
+        LIMIT 20
+    """, (
+        target,
+    )).fetchall()
+
+    connection.close()
+
+    if not rows:
+        return await message.answer(
+            "No recorded actions."
+        )
+
+    lines = []
+
+    for row in rows:
+        lines.append(
+            f"<b>{escape(row['action'])}</b>\n"
+            f"Actor: <code>{row['actor_id']}</code>\n"
+            f"Reason: {escape(row['reason'] or 'None')}\n"
+            f"Time: {escape(row['created_at'])}"
+        )
+
+    await message.answer(
+        "<b>╳ ACTION HISTORY</b>\n\n"
+        + "\n\n".join(lines),
+        parse_mode="HTML"
+    )
+
+
+# ============================================================
+# ASSIGN TICKET
+# ============================================================
+
+@dp.message(Command("assign"))
+async def assign(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    parts = message.text.split()
+
+    if len(parts) < 3:
+        return await message.answer(
+            "Usage: /assign TICKET_ID STAFF_ID"
+        )
+
+    if not parts[1].isdigit() or not parts[2].isdigit():
+        return await message.answer(
+            "Ticket ID and Staff ID must be numbers."
+        )
+
+    ticket_id = int(parts[1])
+    staff_id = int(parts[2])
+
+    connection = db()
+
+    cursor = connection.execute("""
+        UPDATE tickets
+        SET assigned_to=?
+        WHERE id=?
+    """, (
+        staff_id,
+        ticket_id
+    ))
+
+    connection.commit()
+    connection.close()
+
+    if cursor.rowcount == 0:
+        return await message.answer(
+            "Ticket not found."
+        )
+
+    record_action(
+        message.from_user.id,
+        staff_id,
+        "assign_ticket",
+        f"Ticket #{ticket_id}"
+    )
+
+    await message.answer(
+        f"Ticket #{ticket_id:04d} assigned to <code>{staff_id}</code>.",
+        parse_mode="HTML"
+    )
+
+
+# ============================================================
+# SET STATUS
+# ============================================================
+
+@dp.message(Command("setstatus"))
+async def setstatus(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    parts = message.text.split()
+
+    if len(parts) < 3:
+        return await message.answer(
+            "Usage: /setstatus TICKET_ID STATUS"
+        )
+
+    if not parts[1].isdigit():
+        return await message.answer(
+            "Invalid ticket ID."
+        )
+
+    allowed = {
+        "open",
+        "closed",
+        "pending",
+        "review",
+        "escalated"
+    }
+
+    status = parts[2].lower()
+
+    if status not in allowed:
+        return await message.answer(
+            "Allowed statuses: "
+            + ", ".join(sorted(allowed))
+        )
+
+    ticket_id = int(parts[1])
+
+    connection = db()
+
+    cursor = connection.execute("""
+        UPDATE tickets
+        SET status=?
+        WHERE id=?
+    """, (
+        status,
+        ticket_id
+    ))
+
+    connection.commit()
+    connection.close()
+
+    if cursor.rowcount == 0:
+        return await message.answer(
+            "Ticket not found."
+        )
+
+    await message.answer(
+        f"Ticket #{ticket_id:04d} status set to <b>{status}</b>.",
+        parse_mode="HTML"
+    )
+
+
+# ============================================================
+# ANNOUNCE
 # ============================================================
 
 @dp.message(Command("announce"))
-async def announce_command(message: Message):
+async def announce(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1477,25 +2011,24 @@ async def announce_command(message: Message):
             "Usage: /announce MESSAGE"
         )
 
-    text = escape(parts[1])
-
-    announcement = (
-        "<b>╳ X17 ANNOUNCEMENT</b>\n\n"
-        f"{text}"
-    )
+    announcement = escape(parts[1])
 
     await message.answer(
-        announcement,
-        parse_mode="HTML",
+        f"""
+<b>╳ X17 ANNOUNCEMENT</b>
+
+{announcement}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# STAFF — BROADCAST
+# BROADCAST
 # ============================================================
 
 @dp.message(Command("broadcast"))
-async def broadcast_command(message: Message):
+async def broadcast(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1510,43 +2043,47 @@ async def broadcast_command(message: Message):
 
     connection = db()
 
-    user_ids = [
-        row["user_id"]
-        for row in connection.execute(
-            "SELECT user_id FROM users"
-        ).fetchall()
-    ]
+    users = connection.execute(
+        "SELECT user_id FROM users"
+    ).fetchall()
 
     connection.close()
 
     sent = 0
     failed = 0
 
-    for user_id in user_ids:
+    for row in users:
         try:
             await message.bot.send_message(
-                user_id,
-                f"<b>╳ X17 BROADCAST</b>\n\n{text}",
-                parse_mode="HTML",
+                row["user_id"],
+                f"""
+<b>╳ X17 BROADCAST</b>
+
+{text}
+                """,
+                parse_mode="HTML"
             )
 
             sent += 1
 
-            # Avoid hammering Telegram's API.
             await asyncio.sleep(0.05)
 
         except Exception:
             failed += 1
 
     await message.answer(
-        f"Broadcast complete.\n\n"
-        f"Delivered: {sent}\n"
-        f"Failed: {failed}"
+        f"""
+<b>Broadcast complete.</b>
+
+Delivered: {sent}
+Failed: {failed}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# CHANNEL — ADD
+# CHANNEL ADD
 # ============================================================
 
 @dp.message(Command("add_channel"))
@@ -1565,55 +2102,46 @@ async def add_channel_command(message: Message):
         )
 
     channel_id = int(parts[1])
-    channel_name = parts[2].strip()
+    channel_name = parts[2]
 
-    if not channel_name:
-        return await message.answer(
-            "Channel name cannot be empty."
-        )
-
-    channel_username = ""
+    username = ""
 
     try:
         chat = await message.bot.get_chat(channel_id)
-
-        channel_username = (
-            chat.username
-            if chat.username
-            else ""
-        )
-
-    except Exception as exc:
-        logger.warning(
-            "Could not fetch channel %s: %s",
-            channel_id,
-            exc,
-        )
+        username = chat.username or ""
+    except Exception:
+        pass
 
     add_channel(
         channel_id,
         channel_name,
-        channel_username,
-        message.from_user.id,
+        username,
+        message.from_user.id
     )
 
     log_channel_action(
         message.from_user.id,
         channel_id,
         "add_channel",
-        channel_name,
+        channel_name
     )
 
     await message.answer(
-        f"Channel <code>{channel_id}</code> "
-        f"(<b>{escape(channel_name)}</b>) "
-        f"added for management.",
-        parse_mode="HTML",
+        f"""
+Channel <code>{channel_id}</code> added.
+
+Name:
+<b>{escape(channel_name)}</b>
+
+Username:
+@{escape(username) if username else 'none'}
+        """,
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# CHANNEL — REMOVE
+# CHANNEL REMOVE
 # ============================================================
 
 @dp.message(Command("remove_channel"))
@@ -1635,7 +2163,7 @@ async def remove_channel_command(message: Message):
 
     if not get_channel_info(channel_id):
         return await message.answer(
-            "Channel not tracked."
+            "Channel is not being tracked."
         )
 
     remove_channel_db(channel_id)
@@ -1643,57 +2171,17 @@ async def remove_channel_command(message: Message):
     log_channel_action(
         message.from_user.id,
         channel_id,
-        "remove_channel",
+        "remove_channel"
     )
 
     await message.answer(
-        f"Channel <code>{channel_id}</code> "
-        f"is no longer managed.",
-        parse_mode="HTML",
+        f"Channel <code>{channel_id}</code> removed.",
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# CHANNEL — STATUS
-# ============================================================
-
-@dp.message(Command("channel_status"))
-async def channel_status_command(message: Message):
-    if not is_admin(message.from_user.id):
-        return await message.answer("Staff only.")
-
-    rows = list_channels_db()
-
-    if not rows:
-        return await message.answer(
-            "No managed channels."
-        )
-
-    lines = []
-
-    for row in rows:
-        pinned_message = (
-            row["pinned_message_id"]
-            if row["pinned_message_id"]
-            else "none"
-        )
-
-        lines.append(
-            f"<b>{escape(row['channel_name'] or 'Unnamed')}</b>\n"
-            f"ID: <code>{row['channel_id']}</code>\n"
-            f"Pinned message: {pinned_message}\n"
-            f"Updated: {escape(row['last_updated'] or 'never')}"
-        )
-
-    await message.answer(
-        "<b>╳ CHANNEL STATUS</b>\n\n"
-        + "\n\n".join(lines),
-        parse_mode="HTML",
-    )
-
-
-# ============================================================
-# CHANNEL — LIST
+# LIST CHANNELS
 # ============================================================
 
 @dp.message(Command("list_channels"))
@@ -1727,16 +2215,52 @@ async def list_channels_command(message: Message):
     await message.answer(
         "<b>╳ MANAGED CHANNELS</b>\n\n"
         + "\n\n".join(lines),
-        parse_mode="HTML",
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# CHANNEL — REMAKE
+# CHANNEL STATUS
+# ============================================================
+
+@dp.message(Command("channel_status"))
+async def channel_status(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    rows = list_channels_db()
+
+    if not rows:
+        return await message.answer(
+            "No managed channels."
+        )
+
+    lines = []
+
+    for row in rows:
+        pin = row["pinned_message_id"] or "none"
+
+        lines.append(
+            f"<b>{escape(row['channel_name'] or 'Unnamed')}</b>\n"
+            f"ID: <code>{row['channel_id']}</code>\n"
+            f"Pinned Message: {pin}\n"
+            f"Last Updated: "
+            f"{escape(row['last_updated'] or 'never')}"
+        )
+
+    await message.answer(
+        "<b>╳ CHANNEL STATUS</b>\n\n"
+        + "\n\n".join(lines),
+        parse_mode="HTML"
+    )
+
+
+# ============================================================
+# REMAKE CHANNELS
 # ============================================================
 
 @dp.message(Command("remake_channels"))
-async def remake_channels_command(message: Message):
+async def remake_channels(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1760,63 +2284,57 @@ async def remake_channels_command(message: Message):
         try:
             await unpin_channel(
                 message.bot,
-                channel_id,
+                channel_id
             )
 
             message_id = await pin_to_channel(
                 message.bot,
                 channel_id,
-                content,
+                content
             )
 
             update_channel_pin(
                 channel_id,
                 message_id,
-                content,
+                content
             )
 
             log_channel_action(
                 message.from_user.id,
                 channel_id,
                 "remake_channels",
-                "success",
+                "success"
             )
 
             results.append(
                 f"✅ {escape(row['channel_name'] or str(channel_id))}"
             )
 
-        except Exception as exc:
-            logger.exception(
-                "Failed to remake channel %s",
-                channel_id,
-            )
-
+        except Exception as error:
             log_channel_action(
                 message.from_user.id,
                 channel_id,
                 "remake_channels",
-                f"failed: {exc}",
+                f"failed: {error}"
             )
 
             results.append(
                 f"❌ {escape(row['channel_name'] or str(channel_id))}"
-                f" — {escape(str(exc))}"
             )
 
     await message.answer(
         "<b>╳ REMAKE CHANNELS</b>\n\n"
         + "\n".join(results),
-        parse_mode="HTML",
+        parse_mode="HTML"
     )
 
 
 # ============================================================
-# CHANNEL — SYNC
+# SYNC CHANNELS
 # ============================================================
 
 @dp.message(Command("sync_channels"))
-async def sync_channels_command(message: Message):
+async def sync_channels(message: Message):
     if not is_admin(message.from_user.id):
         return await message.answer("Staff only.")
 
@@ -1838,26 +2356,21 @@ async def sync_channels_command(message: Message):
         channel_id = row["channel_id"]
 
         try:
-            if row["pinned_message_id"]:
+            pin_id = row["pinned_message_id"]
+
+            if pin_id:
                 try:
                     await message.bot.edit_message_text(
                         chat_id=channel_id,
-                        message_id=row["pinned_message_id"],
+                        message_id=pin_id,
                         text=content,
-                        parse_mode="HTML",
+                        parse_mode="HTML"
                     )
 
                     update_channel_pin(
                         channel_id,
-                        row["pinned_message_id"],
-                        content,
-                    )
-
-                    log_channel_action(
-                        message.from_user.id,
-                        channel_id,
-                        "sync_channels",
-                        "edited",
+                        pin_id,
+                        content
                     )
 
                     results.append(
@@ -1867,35 +2380,24 @@ async def sync_channels_command(message: Message):
 
                     continue
 
-                except Exception as exc:
-                    logger.warning(
-                        "Could not edit pinned message in %s: %s",
-                        channel_id,
-                        exc,
-                    )
+                except Exception:
+                    pass
 
             await unpin_channel(
                 message.bot,
-                channel_id,
+                channel_id
             )
 
             message_id = await pin_to_channel(
                 message.bot,
                 channel_id,
-                content,
+                content
             )
 
             update_channel_pin(
                 channel_id,
                 message_id,
-                content,
-            )
-
-            log_channel_action(
-                message.from_user.id,
-                channel_id,
-                "sync_channels",
-                "recreated",
+                content
             )
 
             results.append(
@@ -1903,28 +2405,107 @@ async def sync_channels_command(message: Message):
                 f"(recreated)"
             )
 
-        except Exception as exc:
-            logger.exception(
-                "Failed syncing channel %s",
-                channel_id,
-            )
-
+        except Exception as error:
             log_channel_action(
                 message.from_user.id,
                 channel_id,
                 "sync_channels",
-                f"failed: {exc}",
+                f"failed: {error}"
             )
 
             results.append(
                 f"❌ {escape(row['channel_name'] or str(channel_id))}"
-                f" — {escape(str(exc))}"
             )
 
     await message.answer(
         "<b>╳ SYNC CHANNELS</b>\n\n"
         + "\n".join(results),
-        parse_mode="HTML",
+        parse_mode="HTML"
+    )
+
+
+# ============================================================
+# EXPORT
+# ============================================================
+
+@dp.message(Command("export"))
+async def export_data(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    connection = db()
+
+    users = connection.execute(
+        "SELECT * FROM users ORDER BY user_id"
+    ).fetchall()
+
+    connection.close()
+
+    output = io.StringIO()
+
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "user_id",
+        "username",
+        "first_name",
+        "joined_at",
+        "warnings",
+        "muted"
+    ])
+
+    for user in users:
+        writer.writerow([
+            user["user_id"],
+            user["username"],
+            user["first_name"],
+            user["joined_at"],
+            user["warnings"],
+            user["muted"]
+        ])
+
+    data = output.getvalue().encode("utf-8")
+
+    file = BufferedInputFile(
+        data,
+        filename="x17_users.csv"
+    )
+
+    await message.answer_document(
+        file,
+        caption="╳ X17 user database export."
+    )
+
+
+# ============================================================
+# PURGE
+# ============================================================
+
+@dp.message(Command("purge_db"))
+async def purge_db(message: Message):
+    if not is_admin(message.from_user.id):
+        return await message.answer("Staff only.")
+
+    parts = message.text.split()
+
+    if len(parts) < 2 or parts[1].upper() != "CONFIRM":
+        return await message.answer(
+            "This removes moderation records.\n\n"
+            "Use /purge_db CONFIRM if you actually intend "
+            "to clear tickets and cases."
+        )
+
+    connection = db()
+
+    connection.execute("DELETE FROM tickets")
+    connection.execute("DELETE FROM cases")
+    connection.execute("DELETE FROM actions")
+
+    connection.commit()
+    connection.close()
+
+    await message.answer(
+        "Moderation tickets, cases, and action history cleared."
     )
 
 
@@ -1934,88 +2515,93 @@ async def sync_channels_command(message: Message):
 
 @dp.callback_query()
 async def buttons(callback: CallbackQuery):
+    data = callback.data
+
     if not callback.message:
         await callback.answer()
         return
 
-    register(callback.message)
+    if data == "rules":
+        await callback.message.answer(
+            RULES,
+            parse_mode="HTML"
+        )
 
-    data = callback.data
+    elif data == "motive":
+        await callback.message.answer(
+            MOTIVE,
+            parse_mode="HTML"
+        )
 
-    try:
-        if data == "rules":
-            await callback.message.answer(
-                RULES,
-                parse_mode="HTML",
-            )
+    elif data == "tos":
+        await callback.message.answer(
+            TOS,
+            parse_mode="HTML"
+        )
 
-        elif data == "motive":
-            await callback.message.answer(
-                MOTIVE,
-                parse_mode="HTML",
-            )
+    elif data == "qna":
+        await callback.message.answer(
+            QNA,
+            parse_mode="HTML"
+        )
 
-        elif data == "tos":
-            await callback.message.answer(
-                TOS,
-                parse_mode="HTML",
-            )
+    elif data == "privacy":
+        await callback.message.answer(
+            PRIVACY,
+            parse_mode="HTML"
+        )
 
-        elif data == "qna":
-            await callback.message.answer(
-                QNA,
-                parse_mode="HTML",
-            )
+    elif data == "about":
+        await callback.message.answer(
+            ABOUT,
+            parse_mode="HTML"
+        )
 
-        elif data == "request":
-            await prompt(
-                callback.message,
-                "📥 X17 REQUEST",
-                "Tell us what you need help with. "
-                "Do not include unnecessary private information.",
-            )
+    elif data == "help":
+        await help_command(callback.message)
 
-        elif data == "report":
-            await prompt(
-                callback.message,
-                "🚨 X17 SAFETY REPORT",
-                "Describe the issue factually and include only "
-                "appropriate, non-sensitive evidence.",
-            )
+    elif data == "request":
+        await prompt(
+            callback.message,
+            "📥 X17 REQUEST",
+            "Tell staff what you need help with."
+        )
 
-        elif data == "appeal":
-            await prompt(
-                callback.message,
-                "⚖️ X17 APPEAL",
-                "Explain the moderation decision and why "
-                "it should be reconsidered.",
-            )
+    elif data == "report":
+        await prompt(
+            callback.message,
+            "🚨 X17 SAFETY REPORT",
+            "Describe the issue factually and include "
+            "only relevant evidence."
+        )
 
-        elif data == "praise":
-            await prompt(
-                callback.message,
-                "🏆 X17 PRAISE",
-                "Name the member and explain the positive contribution.",
-            )
+    elif data == "appeal":
+        await prompt(
+            callback.message,
+            "⚖️ X17 APPEAL",
+            "Explain the moderation decision and why "
+            "you believe it should be reconsidered."
+        )
 
-    except Exception as exc:
-        logger.exception(
-            "Callback error: %s",
-            exc,
+    elif data == "praise":
+        await prompt(
+            callback.message,
+            "🏆 X17 PRAISE",
+            "Explain who you want to recognize and why."
         )
 
     await callback.answer()
 
 
 # ============================================================
-# GLOBAL ERROR HANDLER
+# ERROR HANDLER
 # ============================================================
 
 @dp.errors()
-async def error_handler(event):
+async def global_error(event):
     logger.exception(
         "Unhandled bot error: %s",
-        event.exception,
+        event.exception
     )
 
 
@@ -2024,37 +2610,25 @@ async def error_handler(event):
 # ============================================================
 
 async def main():
-    init_db()
-
     if not TOKEN:
         raise RuntimeError(
-            "BOT_TOKEN is missing. "
-            "Add BOT_TOKEN=your_token to your .env file."
+            "BOT_TOKEN is missing from your .env file."
         )
 
-    if not ADMIN_IDS:
-        logger.warning(
-            "ADMIN_IDS is empty. "
-            "All staff commands will be unavailable."
-        )
+    init_db()
 
-    bot = Bot(token=TOKEN)
+    bot = Bot(
+        token=TOKEN
+    )
 
-    logger.info("╳ X17 bot starting...")
-    logger.info(
-        "Database: %s",
-        DB_PATH,
-    )
-    logger.info(
-        "Admins loaded: %s",
-        len(ADMIN_IDS),
-    )
+    logger.info("Starting X17 Hideout bot...")
 
     try:
         await dp.start_polling(
             bot,
-            allowed_updates=dp.resolve_used_update_types(),
+            allowed_updates=dp.resolve_used_update_types()
         )
+
     finally:
         await bot.session.close()
 
@@ -2063,4 +2637,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        logger.info("╳ X17 bot stopped.")
+        logger.info("X17 bot stopped.")
