@@ -177,11 +177,11 @@ Welcome to the Hideout.
 
 Use /help for commands.
 
-<b>Private • Loyal • Disciplined</b>""",parse_mode="HTML",reply_markup=menu())
+<b>Private  Loyal  Disciplined</b>""",parse_mode="HTML",reply_markup=menu())
 
 @dp.message(Command("help"))
 async def help_(m):
-    await m.answer("""<b>╳ X17 BOT</b>
+    await m.answer("""<b>x17 BOT</b>
 
 <b>Community</b>
 /motive /rules /tos /qna /praise
