@@ -84,7 +84,9 @@ def init_db():
     CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT,type TEXT,user_id INTEGER,username TEXT,text TEXT,status TEXT DEFAULT 'open',created_at TEXT,closed_at TEXT);
     CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY AUTOINCREMENT,case_id TEXT UNIQUE,user_id INTEGER,category TEXT,summary TEXT,status TEXT DEFAULT 'open',assigned_to INTEGER,created_at TEXT,closed_at TEXT);
     CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_id INTEGER,target_id INTEGER,action TEXT,reason TEXT,created_at TEXT);
-    """); c.commit(); c.close()
+    CREATE TABLE IF NOT EXISTS channels(channel_id INTEGER PRIMARY KEY,channel_name TEXT,channel_username TEXT,description TEXT,pinned_message_id INTEGER,pinned_content TEXT,added_by INTEGER,created_at TEXT,last_updated TEXT);
+    CREATE TABLE IF NOT EXISTS channel_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_id INTEGER,channel_id INTEGER,action TEXT,details TEXT,created_at TEXT);
+    \"\"\"); c.commit(); c.close()
 
 def admin(uid): return uid in ADMIN_IDS
 
@@ -111,6 +113,54 @@ async def admins(bot,text):
     for uid in ADMIN_IDS:
         try: await bot.send_message(uid,text,parse_mode="HTML")
         except Exception: pass
+
+def log_channel_action(actor_id,channel_id,action,details=""):
+    c=db()
+    c.execute("INSERT INTO channel_audit(actor_id,channel_id,action,details,created_at) VALUES(?,?,?,?,?)",
+    (actor_id,channel_id,action,details,datetime.now(timezone.utc).isoformat()))
+    c.commit(); c.close()
+
+def get_channel_info(channel_id):
+    c=db(); row=c.execute("SELECT * FROM channels WHERE channel_id=?",(channel_id,)).fetchone(); c.close()
+    return row
+
+def add_channel(channel_id,channel_name,channel_username,added_by,description=""):
+    c=db()
+    c.execute("""INSERT INTO channels(channel_id,channel_name,channel_username,description,added_by,created_at,last_updated)
+    VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(channel_id) DO UPDATE SET channel_name=excluded.channel_name,channel_username=excluded.channel_username""",
+    (channel_id,channel_name,channel_username,description,added_by,datetime.now(timezone.utc).isoformat(),datetime.now(timezone.utc).isoformat()))
+    c.commit(); c.close()
+
+def remove_channel_db(channel_id):
+    c=db(); c.execute("DELETE FROM channels WHERE channel_id=?",(channel_id,)); c.commit(); c.close()
+
+def list_channels_db():
+    c=db(); rows=c.execute("SELECT * FROM channels ORDER BY channel_id").fetchall(); c.close()
+    return rows
+
+def update_channel_pin(channel_id,message_id,content):
+    c=db()
+    c.execute("UPDATE channels SET pinned_message_id=?,pinned_content=?,last_updated=? WHERE channel_id=?",
+    (message_id,content,datetime.now(timezone.utc).isoformat(),channel_id))
+    c.commit(); c.close()
+
+async def pin_to_channel(bot,channel_id,text):
+    msg=await bot.send_message(channel_id,text,parse_mode="HTML")
+    await bot.pin_chat_message(channel_id,msg.message_id,disable_notification=True)
+    return msg.message_id
+
+async def unpin_channel(bot,channel_id):
+    info=get_channel_info(channel_id)
+    if info and info["pinned_message_id"]:
+        try: await bot.unpin_chat_message(channel_id,info["pinned_message_id"])
+        except Exception: pass
+    else:
+        try: await bot.unpin_chat_message(channel_id)
+        except Exception: pass
+
+def channel_standard_content():
+    return [("MOTIVE",MOTIVE),("RULES",RULES),("TOS",TOS),("QNA",QNA)]
 
 def menu():
     b=InlineKeyboardBuilder()
@@ -141,6 +191,7 @@ async def help_(m):
 
 <b>Staff</b>
 /stats /tickets /cases /close /warn /unwarn /mute /unmute /lookup /announce /broadcast
+/add_channel /remove_channel /channel_status /remake_channels /sync_channels /list_channels
 
 /id — your Telegram ID
 /ping — bot status""",parse_mode="HTML")
@@ -278,6 +329,100 @@ async def broadcast(m):
             await m.bot.send_message(uid,f"<b>╳ X17 BROADCAST</b>\n\n{escape(p[1])}",parse_mode="HTML"); sent+=1; await asyncio.sleep(.05)
         except Exception: pass
     await m.answer(f"Broadcast delivered to {sent} users.")
+
+@dp.message(Command("add_channel"))
+async def add_channel_cmd(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    p=m.text.split(maxsplit=2)
+    if len(p)<3 or not p[1].lstrip("-").isdigit(): return await m.answer("Usage: /add_channel CHANNEL_ID CHANNEL_NAME")
+    channel_id=int(p[1]); channel_name=p[2]
+    channel_username=""
+    try:
+        chat=await m.bot.get_chat(channel_id)
+        channel_username=chat.username or ""
+    except Exception: pass
+    add_channel(channel_id,channel_name,channel_username,m.from_user.id)
+    log_channel_action(m.from_user.id,channel_id,"add_channel",channel_name)
+    await m.answer(f"Channel <code>{channel_id}</code> (<b>{escape(channel_name)}</b>) added for management.",parse_mode="HTML")
+
+@dp.message(Command("remove_channel"))
+async def remove_channel_cmd(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    p=m.text.split()
+    if len(p)<2 or not p[1].lstrip("-").isdigit(): return await m.answer("Usage: /remove_channel CHANNEL_ID")
+    channel_id=int(p[1])
+    if not get_channel_info(channel_id): return await m.answer("Channel not tracked.")
+    remove_channel_db(channel_id)
+    log_channel_action(m.from_user.id,channel_id,"remove_channel","")
+    await m.answer(f"Channel <code>{channel_id}</code> is no longer managed.",parse_mode="HTML")
+
+@dp.message(Command("channel_status"))
+async def channel_status(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    rows=list_channels_db()
+    if not rows: return await m.answer("No managed channels.")
+    lines=[]
+    for r in rows:
+        pin=r["pinned_message_id"] or "none"
+        lines.append(f"<b>{escape(r['channel_name'] or 'Unnamed')}</b> • <code>{r['channel_id']}</code>\nPinned msg: {pin} • Updated: {r['last_updated'] or 'never'}")
+    await m.answer("<b>╳ CHANNEL STATUS</b>\n\n"+"\n\n".join(lines),parse_mode="HTML")
+
+@dp.message(Command("list_channels"))
+async def list_channels_cmd(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    rows=list_channels_db()
+    if not rows: return await m.answer("No managed channels.")
+    lines=[f"<b>{escape(r['channel_name'] or 'Unnamed')}</b> • <code>{r['channel_id']}</code> • @{escape(r['channel_username']) if r['channel_username'] else 'none'} • added by <code>{r['added_by']}</code>" for r in rows]
+    await m.answer("<b>╳ MANAGED CHANNELS</b>\n\n"+"\n".join(lines),parse_mode="HTML")
+
+@dp.message(Command("remake_channels"))
+async def remake_channels(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    rows=list_channels_db()
+    if not rows: return await m.answer("No managed channels.")
+    content="\n\n".join(text for _,text in channel_standard_content())
+    results=[]
+    for r in rows:
+        cid=r["channel_id"]
+        try:
+            await unpin_channel(m.bot,cid)
+            msg_id=await pin_to_channel(m.bot,cid,content)
+            update_channel_pin(cid,msg_id,content)
+            log_channel_action(m.from_user.id,cid,"remake_channels","success")
+            results.append(f"✅ {r['channel_name'] or cid}")
+        except Exception as e:
+            log_channel_action(m.from_user.id,cid,"remake_channels",f"failed: {e}")
+            results.append(f"❌ {r['channel_name'] or cid} — {escape(str(e))}")
+    await m.answer("<b>╳ REMAKE CHANNELS</b>\n\n"+"\n".join(results),parse_mode="HTML")
+
+@dp.message(Command("sync_channels"))
+async def sync_channels(m):
+    if not admin(m.from_user.id): return await m.answer("Staff only.")
+    rows=list_channels_db()
+    if not rows: return await m.answer("No managed channels.")
+    content="\n\n".join(text for _,text in channel_standard_content())
+    results=[]
+    for r in rows:
+        cid=r["channel_id"]
+        try:
+            if r["pinned_message_id"]:
+                try:
+                    await m.bot.edit_message_text(chat_id=cid,message_id=r["pinned_message_id"],text=content,parse_mode="HTML")
+                    update_channel_pin(cid,r["pinned_message_id"],content)
+                    log_channel_action(m.from_user.id,cid,"sync_channels","edited")
+                    results.append(f"✅ {r['channel_name'] or cid} (updated)")
+                    continue
+                except Exception:
+                    pass
+            await unpin_channel(m.bot,cid)
+            msg_id=await pin_to_channel(m.bot,cid,content)
+            update_channel_pin(cid,msg_id,content)
+            log_channel_action(m.from_user.id,cid,"sync_channels","recreated")
+            results.append(f"✅ {r['channel_name'] or cid} (recreated)")
+        except Exception as e:
+            log_channel_action(m.from_user.id,cid,"sync_channels",f"failed: {e}")
+            results.append(f"❌ {r['channel_name'] or cid} — {escape(str(e))}")
+    await m.answer("<b>╳ SYNC CHANNELS</b>\n\n"+"\n".join(results),parse_mode="HTML")
 
 @dp.callback_query()
 async def buttons(call: CallbackQuery):
